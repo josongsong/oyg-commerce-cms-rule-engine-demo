@@ -1,0 +1,610 @@
+import React, { useState } from 'react';
+import { Plus, Edit2, Trash2, Play, FileText, X, CheckSquare, Square, ChevronDown } from 'lucide-react';
+
+// 초기 목업 데이터 (Initial Mock Data)
+const initialRules = {
+  promotions: [
+    {
+      id: 1,
+      name: '신규 가입 고객 10% 할인',
+      description: '첫 구매 고객에게 10% 할인을 적용합니다.',
+      enabled: true,
+      conditions: [{ field: 'user.is_first_purchase', operator: '==', value: 'true' }],
+      actions: [{ type: 'apply_discount_percentage', value: '10' }],
+    },
+    {
+      id: 2,
+      name: 'VIP 고객 5,000원 할인',
+      description: 'VIP 등급 고객에게 5,000원 고정 할인을 제공합니다.',
+      enabled: false,
+      conditions: [{ field: 'user.customer_grade', operator: '==', value: 'VIP' }],
+      actions: [{ type: 'apply_discount_fixed', value: '5000' }],
+    },
+     {
+      id: 3,
+      name: '주말 특별 무료 배송',
+      description: '주말(토,일)에 주문 시 무료 배송을 적용합니다.',
+      enabled: true,
+      conditions: [{ field: 'order.day_of_week', operator: 'in', value: 'Saturday,Sunday' }],
+      actions: [{ type: 'apply_free_shipping', value: 'true' }],
+    },
+  ],
+  fulfillment: [
+    {
+      id: 1,
+      name: '수도권 주문 -> 서울 센터',
+      description: '수도권 지역 주문은 서울 풀필먼트 센터로 배정합니다.',
+      enabled: true,
+      conditions: [{ field: 'shipping.destination_zone', operator: '==', value: '수도권' }],
+      actions: [{ type: 'assign_fulfillment_center', value: '서울 센터' }],
+    },
+    {
+      id: 2,
+      name: '가구류 -> 파주 센터',
+      description: '가구 카테고리 상품은 파주 센터에서 출고합니다.',
+      enabled: true,
+      conditions: [{ field: 'cart.contains_category', operator: '==', value: '가구' }],
+      actions: [{ type: 'assign_fulfillment_center', value: '파주 가구 전문 센터' }],
+    },
+  ],
+  shipping: [
+    {
+      id: 1,
+      name: '제주/도서산간 추가 배송비',
+      description: '제주 및 도서산간 지역에 3,000원의 추가 배송비를 부과합니다.',
+      enabled: true,
+      conditions: [{ field: 'shipping.destination_zone', operator: '==', value: '제주/도서산간' }],
+      actions: [{ type: 'add_shipping_fee', value: '3000' }],
+    },
+    {
+      id: 2,
+      name: '20kg 이상 중량물 추가 배송비',
+      description: '총 무게 20kg 이상인 주문은 중량물 배송비를 부과합니다.',
+      enabled: true,
+      conditions: [{ field: 'shipping.total_weight_kg', operator: '>=', value: '20' }],
+      actions: [{ type: 'add_shipping_fee', value: '5000' }],
+    },
+  ],
+  rewards: [
+    {
+      id: 1,
+      name: '10만원 이상 구매 시 1% 적립',
+      description: '결제 금액이 10만원 이상일 경우 1%를 리워드 포인트로 적립합니다.',
+      enabled: true,
+      conditions: [{ field: 'order.total', operator: '>=', value: '100000' }],
+      actions: [{ type: 'grant_reward_points_percentage', value: '1' }],
+    },
+  ],
+};
+
+// 규칙 조건/액션에 대한 옵션 정의
+const RULE_OPTIONS = {
+  fields: [
+    { value: 'user.is_first_purchase', label: '유저: 첫 구매 여부', type: 'boolean', categories: ['promotions', 'rewards'] },
+    { value: 'user.customer_grade', label: '유저: 고객 등급', type: 'string', categories: ['promotions', 'rewards'] },
+    { value: 'order.total', label: '주문: 총 금액', type: 'number', categories: ['promotions', 'rewards'] },
+    { value: 'order.day_of_week', label: '주문: 요일', type: 'string', categories: ['promotions'] },
+    { value: 'shipping.destination_zone', label: '배송: 권역', type: 'string', categories: ['shipping', 'fulfillment'] },
+    { value: 'shipping.total_weight_kg', label: '배송: 총 무게(kg)', type: 'number', categories: ['shipping', 'fulfillment'] },
+    { value: 'cart.contains_category', label: '카트: 특정 카테고리 포함', type: 'string', categories: ['promotions', 'fulfillment'] },
+    { value: 'cart.item_count', label: '카트: 상품 수량', type: 'number', categories: ['promotions', 'rewards'] },
+  ],
+  operators: {
+    string: [{ value: '==', label: '일치 (is)' }, { value: '!=', label: '불일치 (is not)' }, { value: 'in', label: '포함 (is one of)' },],
+    number: [{ value: '==', label: '=' }, { value: '!=', label: '!=' }, { value: '>', label: '>' }, { value: '<', label: '<' }, { value: '>=', label: '>=' }, { value: '<=', label: '<=' },],
+    boolean: [{ value: '==', label: 'is' }],
+  },
+  actions: {
+    promotions: [{ value: 'apply_discount_percentage', label: '비율(%) 할인 적용' }, { value: 'apply_discount_fixed', label: '고정 금액 할인 적용' }, { value: 'apply_free_shipping', label: '무료 배송 적용' },],
+    fulfillment: [{ value: 'assign_fulfillment_center', label: '풀필먼트 센터 지정' },],
+    shipping: [{ value: 'add_shipping_fee', label: '추가 배송비 부과' }, { value: 'set_shipping_option', label: '배송 옵션 지정' },],
+    rewards: [{ value: 'grant_reward_points_fixed', label: '고정 포인트 적립' }, { value: 'grant_reward_points_percentage', label: '비율(%) 포인트 적립' },],
+  }
+};
+
+// Dry Run 테스트 데이터 프리셋
+const DRY_RUN_PRESETS = {
+  promotions: [
+    { name: '신규가입 고객', data: { user: { is_first_purchase: true, customer_grade: 'BRONZE' }, order: { total: 80000, day_of_week: 'Monday' }, cart: { contains_category: '패션', item_count: 2 } } },
+    { name: 'VIP 주말 대량주문', data: { user: { is_first_purchase: false, customer_grade: 'VIP' }, order: { total: 250000, day_of_week: 'Saturday' }, cart: { contains_category: '가전', item_count: 1 } } }
+  ],
+  fulfillment: [
+    { name: '수도권 가구 주문', data: { shipping: { destination_zone: '수도권', total_weight_kg: 25 }, cart: { contains_category: '가구' } } },
+    { name: '지방 소형가전 주문', data: { shipping: { destination_zone: '경상권', total_weight_kg: 5 }, cart: { contains_category: '가전' } } }
+  ],
+  shipping: [
+    { name: '제주도 소형상품', data: { shipping: { destination_zone: '제주/도서산간', total_weight_kg: 2 } } },
+    { name: '내륙 중량물(가구)', data: { shipping: { destination_zone: '수도권', total_weight_kg: 35 } } }
+  ],
+  rewards: [
+    { name: '일반고객 소액주문', data: { user: { is_first_purchase: false, customer_grade: 'SILVER' }, order: { total: 45000 }, cart: { item_count: 3 } } },
+    { name: 'VIP 대량주문', data: { user: { is_first_purchase: false, customer_grade: 'VIP' }, order: { total: 500000 }, cart: { item_count: 5 } } }
+  ],
+};
+
+// Dry Run 데이터 입력을 위한 UI 구조 정의
+const DATA_STRUCTURE_UI = {
+  user: {
+    label: '사용자 정보',
+    fields: [
+      { key: 'is_first_purchase', label: '첫 구매 여부', type: 'select', options: [{label:'Yes', value: true}, {label:'No', value: false}] },
+      { key: 'customer_grade', label: '고객 등급', type: 'select', options: ['BRONZE', 'SILVER', 'GOLD', 'VIP'] }
+    ]
+  },
+  order: {
+    label: '주문 정보',
+    fields: [
+      { key: 'total', label: '주문 총 금액', type: 'number' },
+      { key: 'day_of_week', label: '요일', type: 'select', options: ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'] }
+    ]
+  },
+  cart: {
+    label: '장바구니 정보',
+    fields: [
+      { key: 'contains_category', label: '포함된 카테고리', type: 'text' },
+      { key: 'item_count', label: '상품 수량', type: 'number' }
+    ]
+  },
+  shipping: {
+    label: '배송 정보',
+    fields: [
+      { key: 'destination_zone', label: '배송 권역', type: 'select', options: ['수도권', '경상권', '전라권', '강원권', '충청권', '제주/도서산간'] },
+      { key: 'total_weight_kg', label: '총 무게 (kg)', type: 'number' }
+    ]
+  }
+};
+
+const TAB_DATA_ENTITIES = {
+  promotions: ['user', 'order', 'cart'],
+  fulfillment: ['shipping', 'cart'],
+  shipping: ['shipping'],
+  rewards: ['user', 'order', 'cart']
+};
+
+const TABS = [
+    { id: 'promotions', label: '프로모션' },
+    { id: 'fulfillment', label: '풀필먼트 지정' },
+    { id: 'shipping', label: '배송 옵션' },
+    { id: 'rewards', label: '리워드' },
+];
+
+// 메인 앱 컴포넌트
+export default function App() {
+  const [activeTab, setActiveTab] = useState('promotions');
+  const [rules, setRules] = useState(initialRules);
+  const [isRuleModalOpen, setRuleModalOpen] = useState(false);
+  const [isDryRunModalOpen, setDryRunModalOpen] = useState(false);
+  const [editingRule, setEditingRule] = useState(null);
+  const [currentPage, setCurrentPage] = useState(1);
+
+  const handleOpenRuleModal = (rule) => { setEditingRule(rule); setRuleModalOpen(true); };
+  const handleCloseRuleModal = () => { setEditingRule(null); setRuleModalOpen(false); };
+  
+  const handleSaveRule = (ruleToSave) => {
+    setRules(prevRules => {
+      const newRules = { ...prevRules };
+      const currentTabRules = [...newRules[activeTab]];
+      if (editingRule) {
+        const index = currentTabRules.findIndex(r => r.id === editingRule.id);
+        currentTabRules[index] = ruleToSave;
+      } else {
+        ruleToSave.id = Date.now();
+        currentTabRules.push(ruleToSave);
+      }
+      newRules[activeTab] = currentTabRules;
+      return newRules;
+    });
+    handleCloseRuleModal();
+  };
+
+  const handleDeleteRule = (ruleId) => {
+    if (window.confirm('정말로 이 규칙을 삭제하시겠습니까?')) {
+        setRules(prevRules => ({...prevRules, [activeTab]: prevRules[activeTab].filter(r => r.id !== ruleId)}));
+    }
+  };
+
+  const handleToggleRule = (ruleId) => {
+      setRules(prevRules => {
+          const newRules = { ...prevRules };
+          const rule = newRules[activeTab].find(r => r.id === ruleId);
+          if(rule) rule.enabled = !rule.enabled;
+          return newRules;
+      })
+  };
+  
+  const handleOpenDryRunModal = () => setDryRunModalOpen(true);
+  const handleCloseDryRunModal = () => setDryRunModalOpen(false);
+
+  // Pagination logic
+  const ITEMS_PER_PAGE = 30;
+  const currentTabRules = rules[activeTab];
+  const indexOfLastItem = currentPage * ITEMS_PER_PAGE;
+  const indexOfFirstItem = indexOfLastItem - ITEMS_PER_PAGE;
+  const paginatedRules = currentTabRules.slice(indexOfFirstItem, indexOfLastItem);
+  const totalPages = Math.ceil(currentTabRules.length / ITEMS_PER_PAGE);
+
+  // Oliveyoung green color: #8BC34A
+  const pointColor = '#8BC34A';
+
+  return (
+    <div className="min-h-screen bg-gray-50 text-gray-800 font-sans">
+      <div className="container mx-auto p-4 md:p-8">
+        <header className="mb-8">
+          <div>
+            <h1 className="text-3xl font-bold text-gray-900">룰엔진 대시보드</h1>
+            <p className="text-gray-500 mt-1">프로모션, 배송, 리워드 등 비즈니스 규칙을 관리하세요.</p>
+          </div>
+        </header>
+
+        <div className="mb-6">
+          <div className="border-b border-gray-200">
+            <nav className="-mb-px flex space-x-6" aria-label="Tabs">
+              {TABS.map(tab => (
+                <button key={tab.id} onClick={() => { setActiveTab(tab.id); setCurrentPage(1); }}
+                  className={`${activeTab === tab.id ? `border-green-500 text-green-600` : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'} whitespace-nowrap py-4 px-1 border-b-2 font-medium text-sm transition-colors focus:outline-none`}>
+                  {tab.label} ({rules[tab.id].length})
+                </button>
+              ))}
+            </nav>
+          </div>
+        </div>
+
+        <div className="mt-6">
+            <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-4">
+                <h2 className="text-xl font-semibold text-gray-900 mb-3 md:mb-0">{TABS.find(t => t.id === activeTab)?.label} 규칙 목록</h2>
+                <div className="flex items-center space-x-3">
+                    <button onClick={handleOpenDryRunModal} className="flex items-center justify-center gap-2 bg-white text-gray-700 font-semibold py-2 px-4 rounded-lg border border-gray-300 hover:bg-gray-100 transition-colors shadow-sm text-sm">
+                      <Play size={16} /> Dry Run (테스트)
+                    </button>
+                    <button onClick={() => handleOpenRuleModal(null)} className="flex items-center justify-center gap-2 bg-green-600 text-white font-semibold py-2 px-4 rounded-lg hover:bg-green-700 transition-colors shadow-sm text-sm">
+                      <Plus size={16} /> 새 규칙 추가
+                    </button>
+                </div>
+            </div>
+            <RuleTable rules={paginatedRules} onEdit={handleOpenRuleModal} onDelete={handleDeleteRule} onToggle={handleToggleRule} />
+            {totalPages > 1 && (
+              <Pagination
+                currentPage={currentPage}
+                totalPages={totalPages}
+                onPageChange={setCurrentPage}
+              />
+            )}
+        </div>
+      </div>
+
+      {isRuleModalOpen && <RuleEditorModal rule={editingRule} activeTab={activeTab} onClose={handleCloseRuleModal} onSave={handleSaveRule} />}
+      {isDryRunModalOpen && <DryRunModal activeTab={activeTab} rules={rules[activeTab]} onClose={handleCloseDryRunModal} />}
+    </div>
+  );
+}
+
+// 규칙 테이블 컴포넌트
+function RuleTable({ rules, onEdit, onDelete, onToggle }) {
+  if (!rules || rules.length === 0) {
+    return (
+      <div className="text-center py-16 bg-white rounded-lg border border-dashed border-gray-300">
+        <FileText className="mx-auto h-12 w-12 text-gray-400" />
+        <h3 className="mt-2 text-lg font-medium text-gray-800">규칙이 없습니다.</h3>
+        <p className="mt-1 text-sm text-gray-500">'새 규칙 추가' 버튼을 눌러 첫 번째 규칙을 만들어보세요.</p>
+      </div>
+    );
+  }
+  return (
+    <div className="bg-white rounded-lg overflow-hidden border border-gray-200 shadow-md">
+      <table className="min-w-full divide-y divide-gray-200">
+        <thead className="bg-gray-50">
+          <tr>
+            <th scope="col" className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">상태</th>
+            <th scope="col" className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">규칙 이름</th>
+            <th scope="col" className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">설명</th>
+            <th scope="col" className="relative px-6 py-3"><span className="sr-only">Actions</span></th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-gray-200">
+          {rules.map((rule) => (
+            <tr key={rule.id} className="hover:bg-gray-50 transition-colors">
+              <td className="px-6 py-4 whitespace-nowrap">
+                <label className="relative inline-flex items-center cursor-pointer">
+                    <input type="checkbox" checked={rule.enabled} onChange={() => onToggle(rule.id)} className="sr-only peer" />
+                    <div className="w-11 h-6 bg-gray-200 rounded-full peer peer-focus:ring-2 peer-focus:ring-green-500/50 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-0.5 after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-green-600"></div>
+                </label>
+              </td>
+              <td className="px-6 py-4 whitespace-nowrap">
+                <div className="text-sm font-medium text-gray-900">{rule.name}</div>
+                <div className="text-xs text-gray-500">{rule.actions.map(a => a.type).join(', ')}</div>
+              </td>
+              <td className="px-6 py-4"><div className="text-sm text-gray-500 max-w-sm truncate">{rule.description}</div></td>
+              <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
+                <div className="flex items-center justify-end space-x-4">
+                  <button onClick={() => onEdit(rule)} className="text-gray-600 hover:text-green-600 transition-colors flex items-center gap-1"><Edit2 size={16} /> 수정</button>
+                  <button onClick={() => onDelete(rule.id)} className="text-gray-600 hover:text-red-600 transition-colors flex items-center gap-1"><Trash2 size={16} /> 삭제</button>
+                </div>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+// 규칙 생성/수정 모달
+function RuleEditorModal({ rule, activeTab, onClose, onSave }) {
+    const isEditing = !!rule;
+    const initialField = RULE_OPTIONS.fields.filter(f => f.categories.includes(activeTab))[0]?.value || '';
+    const initialAction = RULE_OPTIONS.actions[activeTab][0]?.value || '';
+
+    const [formData, setFormData] = useState(
+        isEditing ? JSON.parse(JSON.stringify(rule))
+            : { name: '', description: '', enabled: true, conditions: [{ field: initialField, operator: '', value: '' }], actions: [{ type: initialAction, value: '' }] }
+    );
+
+    const handleConditionChange = (index, field, value) => {
+        const newConditions = [...formData.conditions];
+        newConditions[index][field] = value;
+        if (field === 'field') { newConditions[index].operator = ''; newConditions[index].value = ''; }
+        setFormData(prev => ({ ...prev, conditions: newConditions }));
+    };
+
+    const handleActionChange = (index, field, value) => {
+        const newActions = [...formData.actions];
+        newActions[index][field] = value;
+        setFormData(prev => ({ ...prev, actions: newActions }));
+    };
+    
+    const handleSubmit = (e) => { e.preventDefault(); onSave(formData); };
+    const getFieldType = (fieldName) => RULE_OPTIONS.fields.find(f => f.value === fieldName)?.type || 'string';
+    const availableFields = RULE_OPTIONS.fields.filter(f => f.categories.includes(activeTab));
+
+    return (
+        <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+            <div className="bg-white border border-gray-200 rounded-xl w-full max-w-3xl max-h-[90vh] flex flex-col shadow-2xl">
+                <header className="flex items-center justify-between p-4 border-b border-gray-200">
+                    <h2 className="text-xl font-semibold text-gray-900">{isEditing ? '규칙 수정' : '새 규칙 생성'}</h2>
+                    <button onClick={onClose} className="text-gray-400 hover:text-gray-600 transition-colors"><X size={24} /></button>
+                </header>
+                <form onSubmit={handleSubmit} className="flex-grow overflow-y-auto p-6 space-y-6">
+                    <div className="space-y-4">
+                        <input name="name" value={formData.name} onChange={(e) => setFormData({...formData, name: e.target.value})} placeholder="규칙 이름" required className="w-full bg-gray-50 border border-gray-300 rounded-md p-2 focus:outline-none focus:ring-2 focus:ring-green-500 text-gray-800" />
+                        <textarea name="description" value={formData.description} onChange={(e) => setFormData({...formData, description: e.target.value})} placeholder="규칙 설명" rows="2" className="w-full bg-gray-50 border border-gray-300 rounded-md p-2 focus:outline-none focus:ring-2 focus:ring-green-500 text-gray-800 resize-none"></textarea>
+                    </div>
+
+                    <div className="space-y-3 p-4 border border-dashed border-gray-300 rounded-lg">
+                        <h3 className="font-semibold text-lg text-gray-700">IF (조건)</h3>
+                        {formData.conditions.map((cond, index) => (
+                            <div key={index} className="grid grid-cols-1 md:grid-cols-3 gap-2 items-center">
+                                <select value={cond.field} onChange={(e) => handleConditionChange(index, 'field', e.target.value)} className="w-full bg-white border border-gray-300 rounded-md p-2 focus:outline-none focus:ring-2 focus:ring-green-500">
+                                    <option value="">-- 필드 --</option>
+                                    {availableFields.map(f => <option key={f.value} value={f.value}>{f.label}</option>)}
+                                </select>
+                                <select value={cond.operator} onChange={(e) => handleConditionChange(index, 'operator', e.target.value)} className="w-full bg-white border border-gray-300 rounded-md p-2" disabled={!cond.field}>
+                                    <option value="">-- 연산자 --</option>
+                                    {cond.field && RULE_OPTIONS.operators[getFieldType(cond.field)].map(op => <option key={op.value} value={op.value}>{op.label}</option>)}
+                                </select>
+                                <input type="text" value={cond.value} onChange={(e) => handleConditionChange(index, 'value', e.target.value)} placeholder="값" className="w-full bg-white border border-gray-300 rounded-md p-2" disabled={!cond.operator} />
+                            </div>
+                        ))}
+                    </div>
+
+                    <div className="space-y-3 p-4 border border-dashed border-gray-300 rounded-lg">
+                        <h3 className="font-semibold text-lg text-gray-700">THEN (액션)</h3>
+                        {formData.actions.map((act, index) => (
+                            <div key={index} className="grid grid-cols-1 md:grid-cols-2 gap-2 items-center">
+                                <select value={act.type} onChange={(e) => handleActionChange(index, 'type', e.target.value)} className="w-full bg-white border border-gray-300 rounded-md p-2">
+                                    <option value="">-- 액션 --</option>
+                                    {RULE_OPTIONS.actions[activeTab].map(a => <option key={a.value} value={a.value}>{a.label}</option>)}
+                                </select>
+                                <input type="text" value={act.value} onChange={(e) => handleActionChange(index, 'value', e.target.value)} placeholder="값" className="w-full bg-white border border-gray-300 rounded-md p-2" disabled={!act.type} />
+                            </div>
+                        ))}
+                    </div>
+                </form>
+                <footer className="flex justify-end p-4 border-t border-gray-200 bg-gray-50">
+                    <button type="button" onClick={onClose} className="py-2 px-4 bg-gray-200 hover:bg-gray-300 text-gray-800 font-semibold rounded-lg transition-colors">취소</button>
+                    <button type="submit" onClick={handleSubmit} className="py-2 px-4 bg-green-600 hover:bg-green-700 text-white font-semibold rounded-lg transition-colors ml-3">저장</button>
+                </footer>
+            </div>
+        </div>
+    );
+}
+
+// Dry Run 테스트 모달
+function DryRunModal({ activeTab, rules, onClose }) {
+    const presets = DRY_RUN_PRESETS[activeTab] || [];
+    const [testData, setTestData] = useState(presets[0]?.data || {});
+    const [selectedRules, setSelectedRules] = useState(() => new Set(rules.filter(r => r.enabled).map(r => r.id)));
+    const [result, setResult] = useState(null);
+
+    const getProperty = (obj, path) => path.split('.').reduce((o, k) => (o || {})[k], obj);
+
+    const evaluateCondition = (data, condition) => {
+        const dataValue = getProperty(data, condition.field);
+        if (dataValue === undefined) return false;
+
+        const conditionValue = condition.value;
+        const fieldType = RULE_OPTIONS.fields.find(f => f.value === condition.field)?.type;
+        let val = conditionValue;
+        if (fieldType === 'number') val = parseFloat(conditionValue);
+        if (fieldType === 'boolean') val = (conditionValue === 'true');
+
+        switch (condition.operator) {
+            case '==': return dataValue == val;
+            case '!=': return dataValue != val;
+            case '>': return dataValue > val;
+            case '<': return dataValue < val;
+            case '>=': return dataValue >= val;
+            case '<=': return dataValue <= val;
+            case 'in': return conditionValue.split(',').map(s => s.trim()).includes(dataValue);
+            default: return false;
+        }
+    };
+
+    const handleRunTest = () => {
+        const matchedRules = rules.filter(rule => 
+            selectedRules.has(rule.id) && rule.conditions.every(cond => evaluateCondition(testData, cond))
+        );
+        setResult({ input: testData, matched: matchedRules });
+    };
+
+    const handleDataChange = (entity, key, value) => {
+      setTestData(prev => {
+          const newTestData = JSON.parse(JSON.stringify(prev));
+          if (!newTestData[entity]) newTestData[entity] = {};
+
+          const fieldDef = DATA_STRUCTURE_UI[entity]?.fields.find(f => f.key === key);
+          let finalValue = value;
+          if (fieldDef?.type === 'number') {
+              finalValue = parseFloat(value) || 0;
+          } else if (fieldDef?.type === 'select' && typeof fieldDef.options[0] === 'object') {
+              finalValue = value === 'true';
+          }
+          newTestData[entity][key] = finalValue;
+          return newTestData;
+      });
+    };
+
+    return (
+        <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+            <div className="bg-white border border-gray-200 rounded-xl w-full max-w-7xl max-h-[90vh] flex flex-col shadow-2xl">
+                <header className="flex items-center justify-between p-4 border-b border-gray-200 flex-shrink-0">
+                    <h2 className="text-xl font-semibold text-gray-900">Dry Run: {TABS.find(t=>t.id === activeTab)?.label} 규칙 테스트</h2>
+                    <button onClick={onClose} className="text-gray-400 hover:text-gray-600 transition-colors"><X size={24} /></button>
+                </header>
+
+                <div className="flex-grow grid grid-cols-1 md:grid-cols-3 gap-6 p-6 overflow-y-auto bg-gray-50/50">
+                    {/* 1. 테스트 데이터 설정 */}
+                    <div className="flex flex-col space-y-4 md:border-r border-gray-200 pr-6">
+                        <h3 className="font-semibold text-lg text-gray-800">1. 데이터 셋</h3>
+                        <div className="space-y-2">
+                           <p className="text-sm text-gray-500">사전 정의된 데이터 셋을 선택하거나 직접 입력하세요.</p>
+                           <div className="flex flex-wrap gap-2">
+                               {presets.map(p => (<button key={p.name} onClick={() => setTestData(p.data)} className="text-xs bg-gray-200 hover:bg-gray-300 text-gray-800 font-semibold py-1 px-3 rounded-full transition-colors">{p.name}</button>))}
+                           </div>
+                        </div>
+                        <div className="flex-grow space-y-4 overflow-y-auto pr-2 -mr-2">
+                            {TAB_DATA_ENTITIES[activeTab].map(entityKey => (
+                                <div key={entityKey} className="p-4 bg-white rounded-lg border border-gray-200">
+                                    <h4 className="font-semibold text-gray-700 mb-3">{DATA_STRUCTURE_UI[entityKey].label}</h4>
+                                    <div className="space-y-3">
+                                        {DATA_STRUCTURE_UI[entityKey].fields.map(field => {
+                                            const value = getProperty(testData, `${entityKey}.${field.key}`) ?? '';
+                                            return (
+                                                <div key={field.key}>
+                                                    <label className="text-sm font-medium text-gray-500 mb-1 block">{field.label}</label>
+                                                    {field.type === 'select' ? (
+                                                        <div className="relative">
+                                                           <select value={value} onChange={e => handleDataChange(entityKey, field.key, e.target.value)}
+                                                                className="w-full bg-white border border-gray-300 rounded-md p-2 focus:outline-none focus:ring-2 focus:ring-green-500 text-gray-800 appearance-none">
+                                                                {field.options.map((opt, i) => (
+                                                                    <option key={i} value={typeof opt === 'object' ? opt.value : opt}>
+                                                                        {typeof opt === 'object' ? opt.label : opt}
+                                                                    </option>
+                                                                ))}
+                                                            </select>
+                                                            <ChevronDown size={18} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
+                                                        </div>
+                                                    ) : (
+                                                        <input type={field.type} value={value} onChange={e => handleDataChange(entityKey, field.key, e.target.value)}
+                                                            className="w-full bg-white border border-gray-300 rounded-md p-2 focus:outline-none focus:ring-2 focus:ring-green-500 text-gray-800" />
+                                                    )}
+                                                </div>
+                                            )
+                                        })}
+                                    </div>
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+
+                    {/* 2. 테스트 규칙 선택 */}
+                    <div className="flex flex-col space-y-4 md:border-r border-gray-200 pr-6">
+                        <h3 className="font-semibold text-lg text-gray-800">2. 규칙 선택</h3>
+                        <div className="flex-grow bg-white border border-gray-200 rounded-md p-3 overflow-y-auto space-y-2">
+                           {rules.map(rule => (
+                               <label key={rule.id} className="flex items-center space-x-3 cursor-pointer p-2 rounded-md hover:bg-gray-100 transition-colors">
+                                   <input type="checkbox" checked={selectedRules.has(rule.id)} onChange={() => setSelectedRules(p => {const n = new Set(p); n.has(rule.id)?n.delete(rule.id):n.add(rule.id); return n;})} className="hidden" />
+                                   {selectedRules.has(rule.id) ? <CheckSquare className="text-green-600" size={18}/> : <Square className="text-gray-400" size={18} />}
+                                   <span className={`text-sm ${rule.enabled ? 'text-gray-800' : 'text-gray-400 line-through'}`}>{rule.name}</span>
+                               </label>
+                           ))}
+                        </div>
+                    </div>
+                    
+                    {/* 3. 실행 결과 */}
+                    <div className="flex flex-col space-y-4">
+                        <h3 className="font-semibold text-lg text-gray-800">3. 실행 결과</h3>
+                        <div className="w-full flex-grow bg-white border border-gray-200 rounded-md p-4 overflow-y-auto">
+                           {result ? (
+                               <div className="space-y-4">
+                                   <p className={`font-bold ${result.matched.length > 0 ? 'text-green-700' : 'text-orange-600'}`}>테스트 완료: {result.matched.length}개의 규칙이 매칭되었습니다.</p>
+                                   {result.matched.length > 0 ? (
+                                       <ul className="space-y-3">
+                                           {result.matched.map(rule => (
+                                               <li key={rule.id} className="p-3 bg-green-50 rounded-md border border-green-200">
+                                                    <p className="font-semibold text-green-800">{rule.name}</p>
+                                                    <div className="mt-2 text-xs text-green-700"><span className="font-bold">액션: </span>{rule.actions.map(a => `${a.type}(${a.value})`).join(', ')}</div>
+                                               </li>
+                                           ))}
+                                       </ul>
+                                   ) : <p className="text-gray-500">매칭된 규칙이 없습니다.</p>}
+                               </div>
+                           ) : <div className="text-center text-gray-500 pt-10"><p>데이터와 규칙을 설정하고</p><p>'실행하기' 버튼을 눌러 결과를 확인하세요.</p></div>}
+                        </div>
+                    </div>
+                </div>
+
+                <footer className="flex justify-end p-4 border-t border-gray-200 bg-gray-50 flex-shrink-0">
+                    <button onClick={handleRunTest} className="flex items-center justify-center gap-2 bg-green-600 text-white font-semibold py-2 px-5 rounded-lg hover:bg-green-700 transition-colors"><Play size={16} /> 실행하기</button>
+                </footer>
+            </div>
+        </div>
+    );
+}
+
+// 페이지네이션 컴포넌트
+function Pagination({ currentPage, totalPages, onPageChange }) {
+  const pageNumbers = [];
+  for (let i = 1; i <= totalPages; i++) {
+    pageNumbers.push(i);
+  }
+
+  return (
+    <nav className="mt-6 flex items-center justify-between border-t border-gray-200 px-4 sm:px-0">
+      <div className="flex w-0 flex-1">
+        <button
+          onClick={() => onPageChange(currentPage - 1)}
+          disabled={currentPage === 1}
+          className="inline-flex items-center border-t-2 border-transparent pr-1 pt-4 text-sm font-medium text-gray-500 hover:border-gray-300 hover:text-gray-700 disabled:text-gray-300 disabled:cursor-not-allowed"
+        >
+          이전
+        </button>
+      </div>
+      <div className="hidden md:flex">
+        {pageNumbers.map(number => (
+          <button
+            key={number}
+            onClick={() => onPageChange(number)}
+            className={`inline-flex items-center border-t-2 px-4 pt-4 text-sm font-medium ${
+              currentPage === number
+                ? 'border-green-500 text-green-600'
+                : 'border-transparent text-gray-500 hover:border-gray-300 hover:text-gray-700'
+            }`}
+          >
+            {number}
+          </button>
+        ))}
+      </div>
+      <div className="flex w-0 flex-1 justify-end">
+        <button
+          onClick={() => onPageChange(currentPage + 1)}
+          disabled={currentPage === totalPages}
+          className="inline-flex items-center border-t-2 border-transparent pl-1 pt-4 text-sm font-medium text-gray-500 hover:border-gray-300 hover:text-gray-700 disabled:text-gray-300 disabled:cursor-not-allowed"
+        >
+          다음
+        </button>
+      </div>
+    </nav>
+  );
+}
+
+
